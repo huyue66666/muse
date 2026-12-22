@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Kin — 私人 AI 操作系统</title>
+    <meta
+      name="description"
+      content="Kin 是一套看见你的私人操作系统。设备端私密记忆与实时智能代理，在行动前先征得你的同意。"
+    />
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:title" content="Kin — 私人 AI 操作系统" />
+    <meta
+      property="og:description"
+      content="Kin 是一套看见你的私人操作系统。设备端私密记忆与实时智能代理，在行动前先征得你的同意。"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Kin — 私人 AI 操作系统" />
+    <meta
+      name="twitter:description"
+      content="Kin 是一套看见你的私人操作系统。设备端私密记忆与实时智能代理，在行动前先征得你的同意。"
+    />
+    <link rel="icon" type="image/svg+xml" href="/muse/kinos/favicon.svg" />
+    <script>
+      (function () {
+        var d = document.documentElement;
+        d.classList.add("js");
+        try {
+          var ctx = document.createElement("canvas").getContext("2d");
+          if (ctx) {
+            var sample = "mmmmmlliiWWQ@";
+            ctx.font = "72px monospace";
+            var base = ctx.measureText(sample).width;
+            ctx.font = '72px "Helvetica Neue", monospace';
+            if (ctx.measureText(sample).width === base) {
+              d.classList.add("no-helvetica");
+            }
+          }
+        } catch (_err) {
+          /* Ignore canvas measurement fallback */
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/muse/kinos/assets/index-B44m1s1g.js"></script>
+    <link rel="stylesheet" crossorigin href="/muse/kinos/assets/index-B1MaSBSP.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="/muse/kinos/api/platform/config.js"></script>
+    <!-- Kin chat widget -->
+    <style>
+      #kin-chat-btn{position:fixed;right:20px;bottom:20px;z-index:99999;width:56px;height:56px;border-radius:50%;border:1px solid rgba(196,181,253,.45);background:rgba(18,18,20,.88);color:#f5d76e;font-size:24px;cursor:pointer;box-shadow:0 8px 32px rgba(0,0,0,.55),0 0 18px rgba(167,139,250,.35);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;transition:transform .2s}
+      #kin-chat-btn:hover{transform:scale(1.06)}
+      #kin-chat-panel{position:fixed;right:20px;bottom:88px;z-index:99999;width:min(380px,calc(100vw - 32px));height:min(540px,calc(100dvh - 120px));display:none;flex-direction:column;border-radius:20px;overflow:hidden;border:1px solid rgba(196,181,253,.28);background:rgba(14,14,18,.94);color:#eceaf2;font-family:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;box-shadow:0 24px 64px rgba(0,0,0,.65);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+      #kin-chat-panel.open{display:flex}
+      #kin-chat-head{padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:10px}
+      #kin-chat-head .dot{width:9px;height:9px;border-radius:50%;background:#f5d76e;box-shadow:0 0 10px #f5d76e;animation:kin-pulse 2s infinite}
+      @keyframes kin-pulse{0%,100%{opacity:1}50%{opacity:.4}}
+      #kin-chat-head b{font-size:15px;letter-spacing:.04em}
+      #kin-chat-head span{font-size:12px;color:#9a97a8}
+      #kin-chat-msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+      .kin-msg{max-width:85%;padding:10px 14px;border-radius:16px;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+      .kin-msg.user{align-self:flex-end;background:linear-gradient(135deg,#7c5cd6,#5b3fb8);color:#fff;border-bottom-right-radius:4px}
+      .kin-msg.assistant{align-self:flex-start;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-bottom-left-radius:4px}
+      .kin-msg.error{align-self:flex-start;background:rgba(220,60,60,.14);border:1px solid rgba(220,60,60,.35);color:#ffb4b4}
+      .kin-msg.loading{color:#b7a8e8}
+      #kin-chat-form{display:flex;gap:8px;padding:12px;border-top:1px solid rgba(255,255,255,.08)}
+      #kin-chat-input{flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:12px;color:#fff;padding:11px 14px;font-size:14px;outline:none;resize:none;font-family:inherit}
+      #kin-chat-input:focus{border-color:rgba(196,181,253,.6)}
+      #kin-chat-send{background:#f5d76e;color:#17130a;border:none;border-radius:12px;padding:0 18px;font-size:14px;font-weight:600;cursor:pointer}
+      #kin-chat-send:disabled{opacity:.45;cursor:wait}
+      @media(max-width:480px){#kin-chat-panel{right:12px;bottom:84px}#kin-chat-btn{right:16px;bottom:16px}}
+    </style>
+    <button id="kin-chat-btn" aria-label="和 Kin 聊天" title="和 Kin 聊天">✦</button>
+    <div id="kin-chat-panel" role="dialog" aria-label="Kin 聊天">
+      <div id="kin-chat-head"><div class="dot"></div><b>Kin</b><span>私人 AI 助手</span></div>
+      <div id="kin-chat-msgs"></div>
+      <form id="kin-chat-form">
+        <textarea id="kin-chat-input" rows="1" placeholder="和 Kin 说点什么…" autocomplete="off"></textarea>
+        <button id="kin-chat-send" type="submit">发送</button>
+      </form>
+    </div>
+    <script>
+      (function () {
+        var ENDPOINT = "https://kinos-chat.hu2junqi.workers.dev/";
+        var btn = document.getElementById("kin-chat-btn");
+        var panel = document.getElementById("kin-chat-panel");
+        var msgsEl = document.getElementById("kin-chat-msgs");
+        var form = document.getElementById("kin-chat-form");
+        var input = document.getElementById("kin-chat-input");
+        var sendBtn = document.getElementById("kin-chat-send");
+        var history = [];
+        var greeted = false;
+        function addMsg(role, text) {
+          var d = document.createElement("div");
+          d.className = "kin-msg " + role;
+          d.textContent = text;
+          msgsEl.appendChild(d);
+          msgsEl.scrollTop = msgsEl.scrollHeight;
+          return d;
+        }
+        btn.addEventListener("click", function () {
+          panel.classList.toggle("open");
+          if (panel.classList.contains("open")) {
+            if (!greeted) { greeted = true; addMsg("assistant", "你好，我是 Kin。想聊点什么？"); }
+            input.focus();
+          }
+        });
+        input.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+        });
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var text = input.value.trim();
+          if (!text || sendBtn.disabled) return;
+          input.value = "";
+          addMsg("user", text);
+          history.push({ role: "user", content: text });
+          history = history.slice(-20);
+          var loading = addMsg("assistant loading", "Kin 正在思考…");
+          sendBtn.disabled = true;
+          fetch(ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: history })
+          }).then(function (r) {
+            return r.json().then(function (data) { return { ok: r.ok, data: data }; });
+          }).then(function (res) {
+            loading.remove();
+            if (!res.ok || res.data.error) {
+              addMsg("error", "出错了：" + (res.data.error || "请求失败，请稍后再试"));
+              return;
+            }
+            var reply = res.data.reply || "（没有回复）";
+            addMsg("assistant", reply);
+            history.push({ role: "assistant", content: reply });
+            history = history.slice(-20);
+          }).catch(function (err) {
+            loading.remove();
+            addMsg("error", "网络出错了，请检查连接后重试。");
+          }).finally(function () {
+            sendBtn.disabled = false;
+            input.focus();
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>深海微光水母缸</title>
+<meta name="claude:search" content="一个互动深海水母缸动画。点击或拖动水面投下食物吸引发光水母，拖动滑块改变深度，可开启海洋环境音。深蓝背景上的多色生物荧光，类似虚拟水族箱。">
+<style>
+:root{color-scheme:dark;--ink:#cfe9ef;--dim:#7798a6;--cyan:#5ff2e8;--line:#9fe8ff26}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#010308;color:var(--ink);font:13px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+header{position:fixed;left:24px;top:calc(20px + env(safe-area-inset-top,0px));pointer-events:none}
+h1{font:400 clamp(22px,3.4vw,34px)/1.3 "Songti SC","STSong","Noto Serif SC",serif;letter-spacing:.18em}
+header p{color:var(--dim);letter-spacing:.08em}
+#panel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));width:min(560px,calc(100% - 24px));padding:14px 18px;border:1px solid var(--line);border-radius:18px;background:#03101cb0;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#zone{font:18px "Songti SC","STSong",serif;letter-spacing:.2em;color:var(--cyan)}
+#meters{color:var(--dim);font-variant-numeric:tabular-nums}
+input{width:100%;margin:10px 0 2px;height:22px;background:transparent;accent-color:var(--cyan)}
+.ticks{color:var(--dim);font-size:11px;margin-bottom:10px}
+button{flex:1;background:none;color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:6px 4px;font:inherit;cursor:pointer}
+button:hover,button[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="水母缸，点击或拖动投放食物"></canvas>
+<header><h1>深海微光水母缸</h1><p>轻触水面，投下微光食物</p></header>
+<section id="panel">
+<div class="row"><span id="zone"></span><span id="meters"></span></div>
+<input id="depth" type="range" min="0" max="100" value="45" aria-label="照明深度">
+<div class="row ticks"><span>暮光带</span><span>午夜带</span><span>深渊海沟</span></div>
+<div class="row"><button id="feed">撒一把食物</button><button id="add">添一只水母</button><button id="snd" aria-pressed="false">开启环境音</button></div>
+</section>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);
+const TAU=Math.PI*2,rnd=(a,b)=>a+Math.random()*(b-a),lerp=(a,b,t)=>a+(b-a)*t;
+const COLORS=[[70,240,255],[255,70,200],[255,184,72],[150,130,255],[80,255,180]];
+let W,H,S,dpr,T=0,depth=.45,jellies=[],food=[],ripples=[],snow=[];
+const rgba=(c,a)=>`rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function sprite(c){const s=document.createElement('canvas');s.width=s.height=128;const x=s.getContext('2d'),r=x.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,rgba(c,.9));r.addColorStop(.25,rgba(c,.3));r.addColorStop(1,rgba(c,0));x.fillStyle=r;x.fillRect(0,0,128,128);return s}
+const GLOW=COLORS.map(sprite),WHITE=sprite([200,235,255]);
+function glow(img,x,y,r,a){g.globalAlpha=a;g.drawImage(img,x-r,y-r,r*2,r*2);g.globalAlpha=1}
+
+function chain(n,len,x,y){return{len,p:Array.from({length:n},(_,i)=>({x,y:y+i*len,px:x,py:y+i*len}))}}
+function follow(ch,x,y,sway,seed){
+  const p=ch.p;p[0].x=x;p[0].y=y;
+  for(let i=1;i<p.length;i++){
+    const q=p[i],vx=(q.x-q.px)*.9,vy=(q.y-q.py)*.9;q.px=q.x;q.py=q.y;
+    q.x+=vx+Math.sin(T*1.4+seed+i*.45)*sway;q.y+=vy+.035;
+    const a=p[i-1],dx=q.x-a.x,dy=q.y-a.y,d=Math.hypot(dx,dy)||1;
+    q.x=a.x+dx/d*ch.len;q.y=a.y+dy/d*ch.len;
+  }
+}
+function trace(p){g.beginPath();g.moveTo(p[0].x,p[0].y);for(let i=1;i<p.length-1;i++)g.quadraticCurveTo(p[i].x,p[i].y,(p[i].x+p[i+1].x)/2,(p[i].y+p[i+1].y)/2)}
+
+class Jelly{
+  constructor(i,x,y){
+    this.ci=i%COLORS.length;this.c=COLORS[this.ci];
+    this.z=rnd(.55,1.15);this.r=rnd(34,56)*this.z*S;
+    this.x=x??rnd(.1,.9)*W;this.y=y??rnd(.15,.7)*H;
+    this.vx=this.vy=0;this.a=-Math.PI/2;this.ph=rnd(0,1);this.rate=rnd(.28,.45);this.seed=rnd(0,9);this.full=0;this.k=0;
+    this.t=Array.from({length:11},()=>chain(16,this.r*rnd(.14,.22),this.x,this.y));
+    this.arms=Array.from({length:4},()=>chain(11,this.r*.14,this.x,this.y));
+  }
+  update(dt){
+    let near=null,best=(420*S)**2;
+    for(const f of food){const d=(f.x-this.x)**2+(f.y-this.y)**2;if(d<best){best=d;near=f}}
+    let want=-Math.PI/2+Math.sin(T*.17+this.seed*3)*.9;
+    if(near){want=Math.atan2(near.y-this.y,near.x-this.x);if(best<(this.r*1.1)**2){food.splice(food.indexOf(near),1);this.full=1;bubble()}}
+    else if(this.y<H*.18)want=Math.PI/2+(this.x<W/2?-1:1);
+    else if(this.x<W*.08)want=-.5;else if(this.x>W*.92)want=-2.6;
+    this.a+=Math.atan2(Math.sin(want-this.a),Math.cos(want-this.a))*dt*(near?2:.5);
+    this.ph=(this.ph+dt*this.rate*(near?1.8:1))%1;
+    this.k=this.ph<.3?Math.sin(this.ph/.3*Math.PI/2):Math.cos((this.ph-.3)/.7*Math.PI/2);
+    if(this.ph<.3){const f=(near?150:80)*this.z*S*dt;this.vx+=Math.cos(this.a)*f;this.vy+=Math.sin(this.a)*f}
+    this.vx*=.982;this.vy=this.vy*.982+.07*dt;
+    this.x+=this.vx*dt*1.5+Math.sin(T*.3+this.seed)*.08;this.y+=this.vy*dt*1.5;
+    this.x=Math.max(-this.r,Math.min(W+this.r,this.x));this.y=Math.max(0,Math.min(H+this.r,this.y));
+    this.full=Math.max(0,this.full-dt*.4);
+    this.w=this.r*(1.08-.28*this.k);this.h=this.r*(.8+.24*this.k);
+    const co=Math.cos(this.a+Math.PI/2),si=Math.sin(this.a+Math.PI/2);
+    const at=(lx,ly)=>[this.x+lx*co-ly*si,this.y+lx*si+ly*co];
+    this.t.forEach((c,i)=>{const u=i/(this.t.length-1)*2-1;follow(c,...at(u*this.w*.94,this.h*.12),.11,this.seed+i)});
+    this.arms.forEach((c,i)=>follow(c,...at((i-1.5)*this.w*.16,-this.h*.1),.24,this.seed+i*2));
+  }
+  draw(){
+    const{c,w,h,r}=this,v=.45+.55*this.z*(.6+depth*.4),lum=(.75+.25*this.k+this.full*.6)*Math.min(1,v);
+    g.globalCompositeOperation='lighter';
+    glow(GLOW[this.ci],this.x,this.y,r*(3+this.full),(.12+depth*.2+this.full*.2)*this.z);
+    g.lineCap='round';
+    g.lineWidth=Math.max(.6,this.z*S);g.strokeStyle=rgba(c,.34*lum);
+    for(const t of this.t){trace(t.p);g.stroke();const e=t.p[t.p.length-2];glow(GLOW[this.ci],e.x,e.y,4*this.z,.6*lum)}
+    for(const t of this.arms){trace(t.p);g.lineWidth=r*.13;g.strokeStyle=rgba(c,.1*lum);g.stroke();g.lineWidth=1.3*this.z;g.strokeStyle=rgba(c,.55*lum);g.stroke()}
+    g.save();g.translate(this.x,this.y);g.rotate(this.a+Math.PI/2);
+    const rim=h*.14;
+    g.beginPath();g.moveTo(-w,rim);
+    g.bezierCurveTo(-w*1.04,-h*.75,-w*.55,-h,0,-h);
+    g.bezierCurveTo(w*.55,-h,w*1.04,-h*.75,w,rim);
+    for(let i=0;i<8;i++){const x1=w-(i+1)*w/4;g.quadraticCurveTo(x1+w/8,rim-h*.16,x1,rim)}
+    const gr=g.createRadialGradient(0,-h*.45,0,0,-h*.3,w*1.25);
+    gr.addColorStop(0,rgba(c,.42*lum));gr.addColorStop(.6,rgba(c,.1*lum));gr.addColorStop(1,rgba(c,.38*lum));
+    g.fillStyle=gr;g.fill();g.strokeStyle=rgba(c,.8*lum);g.lineWidth=1.2;g.stroke();
+    g.strokeStyle=rgba(c,.2*lum);g.beginPath();
+    for(let i=-3;i<=3;i++){g.moveTo(0,-h*.95);g.quadraticCurveTo(i*w*.27,-h*.7,i*w*.29,rim-h*.1)}
+    g.stroke();
+    for(let i=0;i<4;i++){const x=(i-1.5)*w*.24,y=-h*.42+(i%3?-h*.1:0);glow(GLOW[this.ci],x,y,r*.22,.75*lum);glow(WHITE,x,y,r*.07,.6*lum)}
+    g.restore();g.globalCompositeOperation='source-over';
+  }
+}
+
+function resize(){
+  dpr=Math.min(devicePixelRatio||1,1.6);const ow=W,oh=H;W=innerWidth;H=innerHeight;S=Math.max(.6,Math.min(1.35,Math.min(W,H)/750));
+  cv.width=W*dpr;cv.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0);
+  if(ow)for(const j of jellies){const dx=j.x*(W/ow-1),dy=j.y*(H/oh-1);j.x+=dx;j.y+=dy;for(const c of[...j.t,...j.arms])for(const p of c.p){p.x+=dx;p.y+=dy;p.px+=dx;p.py+=dy}}
+  snow=Array.from({length:Math.min(320,W*H/4000|0)},()=>({x:rnd(0,W),y:rnd(0,H),z:rnd(.2,1),s:rnd(0,9)}));
+}
+const STOPS=[[[18,92,128],[4,30,58]],[[5,26,62],[1,7,22]],[[3,5,18],[0,1,4]]];
+function background(){
+  const i=depth<.5?0:1,t=depth*2-i,mix=k=>STOPS[i][k].map((v,n)=>lerp(v,STOPS[i+1][k][n],t)|0);
+  let gr=g.createLinearGradient(0,0,0,H);gr.addColorStop(0,rgba(mix(0),1));gr.addColorStop(1,rgba(mix(1),1));g.fillStyle=gr;g.fillRect(0,0,W,H);
+  g.globalCompositeOperation='lighter';
+  const light=(1-depth)**1.6;
+  if(light>.01)for(let k=0;k<6;k++){
+    const x=W*(k+.3)/6+Math.sin(T*.14+k*2.1)*W*.07,wd=W*(.025+.02*(k%3));
+    gr=g.createLinearGradient(0,0,0,H*.9);gr.addColorStop(0,`rgba(140,225,255,${light*(.17+.06*Math.sin(T*.5+k))})`);gr.addColorStop(1,'rgba(90,190,255,0)');
+    g.fillStyle=gr;g.beginPath();g.moveTo(x,-10);g.lineTo(x+wd,-10);g.lineTo(x+wd*3.5-W*.12,H*.9);g.lineTo(x-wd*1.5-W*.12,H*.9);g.fill();
+  }
+  for(let k=0;k<3;k++)glow(GLOW[k?3:0],W*(.5+.42*Math.sin(T*.05+k*2.4)),H*(.65+.25*Math.cos(T*.04+k)),Math.max(W,H)*.4,.07*(1-depth*.6));
+  g.globalCompositeOperation='source-over';
+}
+function drop(x,y,n=4){
+  for(let i=0;i<n&&food.length<90;i++)food.push({x:x+rnd(-14,14),y:y+rnd(-14,14),s:rnd(0,9),life:14});
+  ripples.push({x,y,t:0});
+}
+function step(dt){
+  T+=dt;
+  for(const j of jellies)j.update(dt);
+  for(const f of food){f.y+=14*dt;f.x+=Math.sin(T*2+f.s)*.25;f.life-=dt}
+  food=food.filter(f=>f.life>0&&f.y<H);
+  for(const r of ripples){
+    r.t+=dt;
+    for(const p of snow){const dx=p.x-r.x,dy=p.y-r.y,d=Math.hypot(dx,dy)||1;if(Math.abs(d-r.t*190)<16){const k=(1-r.t/1.8)*2*p.z;p.x+=dx/d*k;p.y+=dy/d*k}}
+  }
+  ripples=ripples.filter(r=>r.t<1.8);
+  for(const p of snow){p.y+=(4+p.z*13)*dt;p.x+=Math.sin(T*.5+p.s)*.12*p.z;if(p.y>H){p.y=-4;p.x=rnd(0,W)}}
+}
+function render(){
+  background();
+  g.fillStyle='#cfefff';
+  for(const p of snow){g.globalAlpha=p.z*(.6-depth*.3);g.beginPath();g.arc(p.x,p.y,p.z*1.7,0,TAU);g.fill()}
+  g.globalAlpha=1;
+  for(const j of jellies)j.draw();
+  g.globalCompositeOperation='lighter';
+  for(const f of food){const a=Math.min(1,f.life/3);glow(GLOW[2],f.x,f.y,11,.8*a);glow(WHITE,f.x,f.y,3.5,a)}
+  for(const r of ripples)for(let k=0;k<3;k++){const rad=r.t*190-k*18;if(rad>0){g.strokeStyle=`rgba(150,235,255,${(1-r.t/1.8)*(.4-k*.11)})`;g.lineWidth=1.5;g.beginPath();g.arc(r.x,r.y,rad,0,TAU);g.stroke()}}
+  g.globalCompositeOperation='source-over';
+  const v=g.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.hypot(W,H)*.6);
+  v.addColorStop(0,'rgba(0,0,6,0)');v.addColorStop(1,`rgba(0,0,6,${.35+depth*.55})`);g.fillStyle=v;g.fillRect(0,0,W,H);
+}
+
+let down=false,last=0;
+cv.onpointerdown=e=>{down=true;last=T;cv.setPointerCapture(e.pointerId);drop(e.clientX,e.clientY);bubble()};
+cv.onpointermove=e=>{if(down&&T-last>.12){last=T;drop(e.clientX,e.clientY,2)}};
+cv.onpointerup=cv.onpointercancel=()=>down=false;
+$('feed').onclick=()=>{for(let i=0;i<4;i++)drop(rnd(.15,.85)*W,rnd(.15,.6)*H,5);bubble()};
+$('add').onclick=()=>{jellies.push(new Jelly(jellies.length,rnd(.2,.8)*W,H*.8));if(jellies.length>14)jellies.shift();jellies.sort((a,b)=>a.z-b.z)};
+function setDepth(){
+  depth=$('depth').value/100;
+  $('zone').textContent=depth<.34?'暮光带':depth<.73?'午夜带':'深渊海沟';
+  const m=depth<.5?200+depth*2*2800:3000+(depth*2-1)*7900;
+  $('meters').textContent=`水深 ${Math.round(m)} 米`;
+  if(filter)filter.frequency.setTargetAtTime(520-depth*380,ac.currentTime,.3);
+}
+
+let ac,master,filter,echo,on=false,timer;
+function tone(f0,f1,dur,vol,out){
+  const t=ac.currentTime,o=ac.createOscillator(),a=ac.createGain();
+  o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+  a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(vol,t+.02);a.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(a);a.connect(master);if(out)a.connect(out);o.start(t);o.stop(t+dur+.05);
+}
+function bubble(){if(on){const f=rnd(260,620);tone(f,f*2.4,.13,.07)}}
+function initAudio(){
+  ac=new(window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=0;master.connect(ac.destination);
+  const buf=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate),d=buf.getChannelData(0);
+  let v=0;for(let i=0;i<d.length;i++){v=(v+.02*(Math.random()*2-1))/1.02;d[i]=v*3}
+  const n=ac.createBufferSource();n.buffer=buf;n.loop=true;
+  filter=ac.createBiquadFilter();filter.type='lowpass';n.connect(filter);filter.connect(master);n.start();
+  echo=ac.createDelay(1);echo.delayTime.value=.55;const fb=ac.createGain();fb.gain.value=.45;echo.connect(fb);fb.connect(echo);echo.connect(master);
+}
+let ping=0;
+$('snd').onclick=()=>{
+  try{if(!ac)initAudio()}catch(e){$('snd').textContent='此浏览器不支持声音';return}
+  on=!on;ac.resume();setDepth();
+  master.gain.setTargetAtTime(on?.8:0,ac.currentTime,.2);
+  $('snd').textContent=on?'关闭环境音':'开启环境音';$('snd').setAttribute('aria-pressed',on);
+  clearInterval(timer);
+  if(on)timer=setInterval(()=>{if(Math.random()<.35)bubble();if(++ping%14==1)tone(1180,1120,.9,.05,echo)},600);
+};
+$('depth').oninput=setDepth;
+onresize=resize;resize();setDepth();
+const count=W<600?6:9;
+for(let i=0;i<count;i++)jellies.push(new Jelly(i,W*(.1+.8*((i*.618)%1)),H*rnd(.2,.7)));
+jellies.sort((a,b)=>a.z-b.z);
+for(let i=0;i<150;i++)step(1/60);
+const slow=matchMedia('(prefers-reduced-motion: reduce)').matches?.45:1;
+let prev=performance.now(),acc=0;
+requestAnimationFrame(function loop(now){
+  acc+=Math.min(.05,(now-prev)/1000);prev=now;
+  while(acc>=1/60){step(slow/60);acc-=1/60}
+  render();requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>

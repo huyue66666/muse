@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾星图</title>
+<link href="https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<style>
+:root{--sky:#08142e;--deep:#030817;--gold:#e9c47e;--ice:#dce7ff;--rose:#e58fa6}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden}
+body{background:radial-gradient(ellipse at 65% 40%,#17306a,var(--sky) 45%,var(--deep));color:var(--ice);font-family:'ZCOOL XiaoWei','Songti SC',serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+header{position:fixed;top:6vh;right:6vw;writing-mode:vertical-rl;pointer-events:none}
+h1{font-size:clamp(48px,9vh,96px);font-weight:400;letter-spacing:.2em;color:var(--gold);text-shadow:0 0 30px #e9c47e66}
+header p{margin-right:18px;margin-top:2em;font-size:17px;letter-spacing:.35em;opacity:.7}
+#name{position:fixed;left:6vw;top:8vh;max-width:70vw;pointer-events:none;opacity:0;transform:translateY(12px);filter:blur(8px);transition:1s}
+#name.on{opacity:1;transform:none;filter:none}
+#name h2{font-size:clamp(28px,5vw,52px);font-weight:400;color:var(--gold)}
+#name p{margin-top:10px;line-height:1.8;opacity:.8}
+nav{position:fixed;left:6vw;bottom:calc(5vh + env(safe-area-inset-bottom,0px));display:flex;gap:12px;flex-wrap:wrap;right:6vw}
+button{font:inherit;font-size:16px;color:var(--ice);background:#ffffff0a;border:1px solid #e9c47e66;border-radius:40px;padding:10px 22px;cursor:pointer;backdrop-filter:blur(8px);transition:.3s}
+button:hover{background:var(--gold);color:var(--deep);transform:translateY(-3px);box-shadow:0 8px 26px #e9c47e55}
+button:focus-visible{outline:2px solid var(--ice);outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="星空画布，点击放置星星"></canvas>
+<header><h1>拾星图</h1><p>点一下夜空，摘一颗星</p></header>
+<div id="name" aria-live="polite"><h2></h2><p></p></div>
+<nav>
+<button id="done">为星座命名</button>
+<button id="undo">撤回一颗</button>
+<button id="clear">清空夜空</button>
+<button id="save">保存星图</button>
+</nav>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),box=document.getElementById('name');
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W,H,dust=[],groups=[],cur=[],bursts=[],meteors=[],m={x:-999,y:-999},t=0;
+const R=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.random()*a.length|0];
+function size(){
+  const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);
+  dust=Array.from({length:Math.min(420,W*H/3000|0)},()=>({x:R(0,W),y:R(0,H),z:R(.2,1),p:R(0,7),vx:0,vy:0}));
+}
+function line(a,b,col,w=1){g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()}
+function dot(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function rings(){
+  const x=W*.62,y=H*.52,S=Math.min(W,H);
+  [.22,.34,.47].forEach((k,i)=>{
+    const r=S*k,a=t*.0008*(i%2?-1:1)*(3-i);
+    g.strokeStyle='rgba(233,196,126,.13)';g.lineWidth=1;g.beginPath();g.arc(x,y,r,0,7);g.stroke();
+    for(let j=0;j<72;j++){const q=a+j*Math.PI/36,l=j%6?4:11;
+      line({x:x+Math.cos(q)*r,y:y+Math.sin(q)*r},{x:x+Math.cos(q)*(r+l),y:y+Math.sin(q)*(r+l)},'rgba(233,196,126,.22)')}
+    dot(x+Math.cos(a*5)*r,y+Math.sin(a*5)*r,3+i,['#e9c47e','#e58fa6','#9fc0ff'][i]);
+  });
+}
+function figure(s,done){
+  for(let i=1;i<s.length;i++)line(s[i-1],s[i],done?'rgba(233,196,126,.65)':'rgba(220,231,255,.6)',1.2);
+  s.forEach(p=>{
+    p.age++;const r=Math.min(1,p.age/20),tw=1+Math.sin(t*.05+p.x)*.2;
+    const h=g.createRadialGradient(p.x,p.y,0,p.x,p.y,24*tw);
+    h.addColorStop(0,'rgba(255,225,165,.8)');h.addColorStop(1,'rgba(255,225,165,0)');
+    dot(p.x,p.y,24*tw*r,h);
+    const l=14*r*tw;
+    line({x:p.x-l,y:p.y},{x:p.x+l,y:p.y},'#fff6');line({x:p.x,y:p.y-l},{x:p.x,y:p.y+l},'#fff6');
+    dot(p.x,p.y,3*r,'#fff');
+  });
+}
+function frame(){
+  t+=calm?0:1;g.clearRect(0,0,W,H);rings();
+  const near=[];
+  for(const s of dust){
+    const dx=s.x-m.x,dy=s.y-m.y,d=Math.hypot(dx,dy);
+    if(d<120&&d>0){s.vx+=dx/d*.35*s.z;s.vy+=dy/d*.35*s.z}
+    s.vx*=.93;s.vy*=.93;s.x=(s.x+s.vx+(calm?0:s.z*.08)+W)%W;s.y=(s.y+s.vy+H)%H;
+    g.globalAlpha=.35+.65*Math.abs(Math.sin(s.p+t*.012));dot(s.x,s.y,s.z*1.5,'#dce7ff');g.globalAlpha=1;
+    if(d<170)near.push(s);
+  }
+  near.forEach(s=>line(s,m,'rgba(159,192,255,'+(1-Math.hypot(s.x-m.x,s.y-m.y)/170)*.35+')'));
+  groups.forEach(f=>{figure(f.s,true);g.fillStyle='#e9c47e';g.font='18px "ZCOOL XiaoWei",serif';g.fillText(f.n,f.s[0].x+16,f.s[0].y+28)});
+  figure(cur,false);
+  if(cur.length&&m.x>0){g.setLineDash([3,7]);line(cur.at(-1),m,'#dce7ff55');g.setLineDash([])}
+  if(!calm&&Math.random()<.006)meteors.push({x:R(W*.2,W),y:R(0,H*.4),l:1});
+  meteors=meteors.filter(s=>(s.l-=.016)>0);
+  meteors.forEach(s=>{s.x-=9;s.y+=4;line(s,{x:s.x+90,y:s.y-40},'rgba(255,255,255,'+s.l*.7+')',1.5)});
+  bursts=bursts.filter(b=>(b.l-=.02)>0);
+  bursts.forEach(b=>{b.x+=b.vx;b.y+=b.vy;b.vy+=.04;g.globalAlpha=b.l;dot(b.x,b.y,2,b.c);g.globalAlpha=1});
+  requestAnimationFrame(frame);
+}
+function burst(x,y,n){for(let i=0;i<n;i++){const a=R(0,7),v=R(.5,4);bursts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,c:pick(['#e9c47e','#e58fa6','#dce7ff'])})}}
+c.onpointermove=e=>m={x:e.clientX,y:e.clientY};
+c.onpointerleave=c.onpointercancel=()=>m={x:-999,y:-999};
+c.onpointerdown=e=>{m={x:e.clientX,y:e.clientY};cur.push({...m,age:0});burst(m.x,m.y,18);box.classList.remove('on')};
+c.onpointerup=e=>{if(e.pointerType!=='mouse')m={x:-999,y:-999}};
+function show(h,p){box.querySelector('h2').textContent=h;box.querySelector('p').textContent=p;box.classList.add('on')}
+done.onclick=()=>{
+  if(cur.length<2)return show('还差一点星光','至少点亮两颗星，才能连成星座。');
+  const n=pick(['纸鸢','青鲸','迟归','听雪','折柳','萤舟','眠鹿','挽风'])+'座';
+  show(n,pick(['传说看见它的人，会想起一件温柔的小事。','它只在你抬头的时候，才肯亮起来。','旧时的旅人靠它辨认回家的方向。','愿望路过这里，会走得慢一些。']));
+  groups.push({s:cur,n});cur.forEach(p=>burst(p.x,p.y,24));cur=[];
+};
+undo.onclick=()=>cur.pop();
+clear.onclick=()=>{cur=[];groups=[];box.classList.remove('on')};
+save.onclick=()=>{
+  const o=document.createElement('canvas');o.width=c.width;o.height=c.height;
+  const x=o.getContext('2d');x.fillStyle='#08142e';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0);
+  const a=document.createElement('a');a.href=o.toDataURL();a.download='我的星图.png';a.click();
+  show('星图已生成','如果没有自动下载，请把网页文件下载后在浏览器中打开再试。');
+};
+addEventListener('resize',size);size();frame();
+</script>
+</body>
+</html>

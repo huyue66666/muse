@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>四时山水 · 水墨画卷</title>
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--panel:rgba(244,238,224,.86);--ink:#2b2a27;--line:rgba(43,42,39,.25);--seal:#a8352a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--panel:rgba(30,29,27,.86);--ink:#e8e0cd;--line:rgba(232,224,205,.25);--seal:#c4503f}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;font-family:"Ma Shan Zheng",KaiTi,STKaiti,serif;background:#e9e1cc}
+canvas{position:fixed;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom,0px));width:max-content;max-width:calc(100% - 16px);display:flex;flex-wrap:wrap;justify-content:center;gap:8px 16px;align-items:center;padding:9px 16px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;backdrop-filter:blur(8px)}
+button{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:50%;width:36px;height:36px;font-size:20px;cursor:pointer}
+button[aria-pressed=true]{background:var(--seal);color:#f6efdd}
+button:focus-visible,input:focus-visible{outline:2px solid var(--seal);outline-offset:2px}
+.txt{width:auto;border-radius:3px;border-color:var(--line);padding:0 10px;font-size:17px}
+label{display:flex;align-items:center;gap:6px;font-size:16px}
+input{width:72px;accent-color:var(--seal)}
+#view{position:fixed;inset:0;background:rgba(10,10,8,.85);display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;color:#eee6d2;z-index:5}
+#view img{max-width:100%;max-height:75%}
+#view a,#view button{color:#eee6d2;font-size:18px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="水墨四季画卷，点击天空点墨成花，点击水面激起涟漪"></canvas>
+<div id="bar">
+  <div id="seasons">
+    <button data-s="0" aria-pressed="true">春</button><button data-s="1" aria-pressed="false">夏</button><button data-s="2" aria-pressed="false">秋</button><button data-s="3" aria-pressed="false">冬</button>
+  </div>
+  <label>云雾<input id="mist" type="range" min="0" max="100" value="55"></label>
+  <label>落物<input id="fall" type="range" min="0" max="100" value="50"></label>
+  <label>风势<input id="wind" type="range" min="-100" max="100" value="30"></label>
+  <label>墨色<input id="tone" type="range" min="50" max="140" value="100"></label>
+  <button class="txt" id="clear">洗砚</button>
+  <button class="txt" id="save">装裱保存</button>
+</div>
+<div id="view" role="dialog" aria-label="画作预览"><img id="img" alt="保存的画作"><div>若未自动下载，请长按或右键图片另存</div><div><a id="dl">下载图片</a>　<button class="txt" id="close">返回画卷</button></div></div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),$=id=>document.getElementById(id);
+const S=[
+ {name:'春',paper:'#ece5d0',ink:[56,82,74],acc:'#d9849a',sun:'#c9604f',poem:['一帘烟雨润新枝','半江花影渡春迟']},
+ {name:'夏',paper:'#e6e6d2',ink:[30,66,62],acc:'#d46a7e',sun:'#b23c2c',poem:['急雨跳珠荷叶响','远山如黛晚风凉']},
+ {name:'秋',paper:'#ecdfc2',ink:[88,62,44],acc:'#b5391f',sun:'#c2532a',poem:['霜染层林秋色老','孤舟一叶入苍茫']},
+ {name:'冬',paper:'#e3e4df',ink:[58,68,80],acc:'#a82c38',sun:'#9a4a48',poem:['万径无声新雪落','一枝寒蕊待春归']}];
+let W,H,D,WY,season=0,bg,tree,old=null,fade=1,parts=[],ripples=[],blooms=[],t=0;
+const rnd=(a=1,b)=>b===undefined?Math.random()*a:a+Math.random()*(b-a);
+function seeded(s){return()=>(s=(s*16807)%2147483647)/2147483647}
+const rgba=(c,a)=>`rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function layer(){const c=document.createElement('canvas');c.width=W*D;c.height=H*D;const g=c.getContext('2d');g.setTransform(D,0,0,D,0,0);return[c,g]}
+function dot(g,x,y,rx,ry,rot,col){g.fillStyle=col;g.beginPath();g.ellipse(x,y,Math.max(.1,rx),Math.max(.1,ry),rot,0,7);g.fill()}
+
+const paper=document.createElement('canvas');paper.width=paper.height=256;
+(()=>{const g=paper.getContext('2d');for(let i=0;i<2600;i++){g.fillStyle=`rgba(110,90,55,${rnd(.02,.09)})`;g.fillRect(rnd(256),rnd(256),rnd(.5,1.8),rnd(.5,1.8))}
+g.lineWidth=.6;for(let i=0;i<160;i++){const x=rnd(256),y=rnd(256);g.strokeStyle=`rgba(120,100,65,${rnd(.05,.14)})`;g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+rnd(-12,12),y+rnd(-12,12),x+rnd(-22,22),y+rnd(-22,22));g.stroke()}})();
+
+function mountains(){
+ const s=S[season],[c,g]=layer(),R=seeded(97);
+ // 远 → 近：峰高、浓度、峰群位置
+ const L=[[.44,.16,[.2,.55,.85]],[.37,.25,[.68,.92,.4]],[.29,.38,[.12,.32]],[.17,.6,[.8,1.02]],[.09,.82,[.02,.2]]];
+ L.forEach(([h,a,pk],i)=>{
+  const phase=R()*9,peaks=pk.map(p=>[p*W,h*H*(.65+R()*.45),W*(.07+R()*.08)+40]);
+  const Y=x=>{let v=0;for(const[px,ph,pw]of peaks)v=Math.max(v,ph*Math.exp(-Math.pow(Math.abs(x-px)/pw,1.5)));
+   return WY-v-(Math.sin(x*.023+phase)*5+Math.sin(x*.071+phase*3)*2.5)*(.5+i*.3)-6};
+  const top=WY-h*H*1.05,gr=g.createLinearGradient(0,top,0,WY);
+  gr.addColorStop(0,rgba(s.ink,a));gr.addColorStop(.55,rgba(s.ink,a*.55));gr.addColorStop(1,rgba(s.ink,i>2?a*.35:0));
+  g.fillStyle=gr;g.beginPath();g.moveTo(0,WY);for(let x=0;x<=W+4;x+=4)g.lineTo(x,Y(x));g.lineTo(W,WY);g.fill();
+  // 皴擦与苔点
+  for(let k=0;k<W*.5;k++){const x=R()*W,y=Y(x),d=R()*R()*(WY-y)*.6;
+   if(WY-y<30)continue;
+   g.strokeStyle=rgba(s.ink,a*.3*R());g.lineWidth=.5+R()*2;g.beginPath();g.moveTo(x,y+d+3);g.quadraticCurveTo(x+4,y+d+10,x+R()*16-8,y+d+14+R()*22);g.stroke();
+   if(i>1&&k%3==0)dot(g,x,y+R()*7,1+R()*2.5,1+R()*3,0,season==2&&R()>.6?'rgba(166,62,30,.55)':rgba(s.ink,a*.8))}
+  if(season==3){g.strokeStyle='rgba(250,250,246,.9)';for(let x=0;x<W;x+=5){const y=Y(x);if(WY-y>35){g.lineWidth=2+R()*6;g.beginPath();g.moveTo(x,y+2);g.lineTo(x+6,Y(x+6)+3+R()*4);g.stroke()}}}
+  const m=g.createLinearGradient(0,WY-h*H*.45,0,WY);m.addColorStop(0,'rgba(240,236,222,0)');m.addColorStop(1,`rgba(240,236,222,${i<3?.6:.15})`);
+  g.globalCompositeOperation='source-atop';g.fillStyle=m;g.fillRect(0,0,W,WY);g.globalCompositeOperation='source-over';
+ });
+ return c;
+}
+
+function branch(){
+ const s=S[season],[c,g]=layer(),R=seeded(31),k=Math.min(1,W/900)*.45+.55,tips=[];
+ g.lineCap='round';
+ (function grow(x,y,ang,len,w,dep){
+  const a2=ang+(R()-.5)*.7,mx=x+Math.cos(ang)*len*.5,my=y+Math.sin(ang)*len*.5,ex=mx+Math.cos(a2)*len*.5,ey=my+Math.sin(a2)*len*.5;
+  g.strokeStyle='rgba(38,30,26,.9)';g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(mx,my,ex,ey);g.stroke();
+  if(season==3&&w>2){g.strokeStyle='#f7f7f2';g.lineWidth=w*.4;g.beginPath();g.moveTo(x,y-w*.4);g.quadraticCurveTo(mx,my-w*.4,ex,ey-w*.4);g.stroke()}
+  if(dep<4)tips.push([ex,ey],[mx,my]);
+  if(dep>0){grow(ex,ey,a2+.15+R()*.5,len*.76,w*.66,dep-1);grow(ex,ey,a2-.3-R()*.5,len*.68,w*.55,dep-1)}
+ })(W+12,H*.14,Math.PI*.97,110*k,17*k,5);
+ for(const[x,y]of tips){
+  if(season==0)for(let f=0;f<3;f++){const fx=x+R()*26-13,fy=y+R()*26-13,r=(2.5+R()*3)*k;
+   for(let p=0;p<5;p++){const a=p*1.256+f;dot(g,fx+Math.cos(a)*r,fy+Math.sin(a)*r,r,r*.75,a,'rgba(222,128,150,.62)')}dot(g,fx,fy,1.4,1.4,0,'#7d2b33')}
+  if(season==1)for(let f=0;f<7;f++)dot(g,x+R()*34-17,y+R()*30-8,(7+R()*7)*k,3*k,1+R()*1.4,`rgba(${40+R()*30|0},${90+R()*30|0},72,.55)`);
+  if(season==2)for(let f=0;f<5;f++)leaf(g,x+R()*32-16,y+R()*30-10,(5+R()*7)*k,R()*7,['#b5391f','#d0682a','#8f261b','#c98a2e'][R()*4|0]);
+  if(season==3&&R()>.72){dot(g,x,y+3,3.6*k,3.6*k,0,s.acc);dot(g,x+5,y+7,2.4*k,2.4*k,0,s.acc)}
+ }
+ return c;
+}
+function leaf(g,x,y,r,a,col){g.save();g.translate(x,y);g.rotate(a);g.fillStyle=col;g.globalAlpha*=.82;g.beginPath();
+ for(let i=0;i<10;i++){const q=i*Math.PI/5,m=i%2?r*.35:r*(i==0?1.25:1);g.lineTo(Math.cos(q)*m,Math.sin(q)*m)}g.fill();g.restore()}
+
+function build(){bg=mountains();tree=branch()}
+function resize(){D=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;WY=Math.round(H*.64);cv.width=W*D;cv.height=H*D;old=null;blooms=[];parts=[];ripples=[];build()}
+
+function newPart(init){const rain=season==1||(season==0&&Math.random()<.65);
+ return{rain,x:rnd(-W*.2,W*1.2),y:init?rnd(H):rnd(-60,-5),z:rnd(.4,1),a:rnd(7),va:rnd(-.04,.04),ph:rnd(7),land:rnd(WY+8,H),rest:0}}
+function fallers(){
+ const want=Math.round(+$('fall').value*[3,3.2,1.4,4.5][season]*Math.min(1.3,W/900+.3));
+ while(parts.length<want)parts.push(newPart(t<2));
+ if(parts.length>want)parts.length=want;
+ const wind=$('wind').value/100;
+ parts.forEach((p,i)=>{
+  if(p.rest){p.rest++;p.x+=wind*.2}else{
+   if(p.rain){p.y+=(season==1?15:9)*p.z;p.x+=wind*4*p.z}
+   else{p.y+=(season==3?.9:1.3)*p.z+.2;p.x+=wind*1.8*p.z+Math.sin(t*.025+p.ph)*.6;p.a+=p.va}
+   if(p.y>p.land){if(p.rain){if(Math.random()<(season==1?.25:.08))ripples.push({x:p.x,y:p.land,r:1,max:rnd(8,18),a:.3});p.rest=999}else{p.rest=1;p.y=p.land;if(season!=3)ripples.push({x:p.x,y:p.y,r:2,max:16,a:.25})}}
+  }
+  if(p.rest>(season==3?1:240)){parts[i]=newPart();return}
+  ctx.globalAlpha=p.rest?Math.max(0,1-p.rest/240):1;
+  if(p.rain){ctx.strokeStyle=`rgba(60,75,80,${.32*p.z})`;ctx.lineWidth=p.z;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-wind*7*p.z,p.y-(season==1?22:9)*p.z);ctx.stroke()}
+  else if(season==0)dot(ctx,p.x,p.y,5*p.z,3.2*p.z*(p.rest?.6:Math.abs(Math.cos(p.a*2))+.25),p.a,'rgba(218,115,142,.82)');
+  else if(season==2)leaf(ctx,p.x,p.y,8*p.z,p.a,p.ph>3.5?'#b5391f':'#cc6c28');
+  else{dot(ctx,p.x,p.y,3.2*p.z,3.2*p.z,0,'rgba(255,255,252,.95)');dot(ctx,p.x,p.y,6*p.z,6*p.z,0,'rgba(255,255,255,.2)')}
+  ctx.globalAlpha=1;
+ });
+}
+
+const puff=document.createElement('canvas');puff.width=puff.height=128;
+(()=>{const g=puff.getContext('2d'),r=g.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,'rgba(245,242,232,.9)');r.addColorStop(1,'rgba(245,242,232,0)');g.fillStyle=r;g.fillRect(0,0,128,128)})();
+function mist(){const m=$('mist').value/100,w=$('wind').value/100;
+ for(let i=0;i<14;i++){const sw=W*(.3+(i%5)*.09)+180,span=W+sw,x=(((i*.618*span+t*(.12+(i%3)*.08)*(w<0?-1:1)*(.5+Math.abs(w)))%span)+span)%span-sw;
+  const y=WY-H*(.02+(i*.137%1)*.25);ctx.globalAlpha=m*(.45+(i%4)*.12);ctx.drawImage(puff,x,y-H*.05,sw,H*.1)}
+ ctx.globalAlpha=1}
+
+function boat(){const x=W*.4+Math.sin(t*.002)*W*.08,y=WY+(H-WY)*.24+Math.sin(t*.025)*2,k=Math.min(1,W/900)*.4+.6;
+ ctx.save();ctx.translate(x,y);ctx.scale(k,k);ctx.fillStyle=ctx.strokeStyle='rgba(30,26,24,.88)';
+ ctx.beginPath();ctx.moveTo(-52,-4);ctx.quadraticCurveTo(0,4,56,-9);ctx.quadraticCurveTo(30,11,-32,8);ctx.fill();
+ dot(ctx,5,-15,7,11,.15,ctx.fillStyle);dot(ctx,7,-29,4,4,0,ctx.fillStyle);
+ ctx.beginPath();ctx.moveTo(-5,-29);ctx.lineTo(8,-39);ctx.lineTo(21,-28);ctx.fill();
+ ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(9,-18);ctx.lineTo(62,-36);ctx.quadraticCurveTo(76,-18,74,12);ctx.stroke();
+ dot(ctx,0,16,44,2.5,0,'rgba(30,26,24,.2)');ctx.restore()}
+
+function lotus(){const k=Math.min(1,W/900)*.4+.6;
+ for(let i=0;i<13;i++){const x=W*(.68+(i*.381%1)*.34),y=H-(i*.618%1)*(H-WY)*.55-12,r=(18+(i*7%19))*k,sw=Math.sin(t*.02+i)*1.5;
+  ctx.fillStyle=`rgba(42,98,76,${.45+(i%3)*.14})`;ctx.beginPath();ctx.moveTo(x+sw,y);ctx.ellipse(x+sw,y,r,r*.36,0,.3+i,6+i);ctx.fill();
+  if(i%4==1){ctx.strokeStyle='rgba(40,62,45,.8)';ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+10,y-20*k,x+sw*3,y-44*k);ctx.stroke();
+   for(let p=-2;p<=2;p++)dot(ctx,x+sw*3+p*5*k,y-50*k+Math.abs(p)*3,5*k,12*k,p*.4,'rgba(214,105,128,.72)')}}}
+
+function drawBlooms(){const s=S[season];
+ for(const b of blooms){b.g=Math.min(1,b.g+.018);const e=1-Math.pow(1-b.g,3);
+  for(const[dx,dy,r]of b.ink)dot(ctx,b.x+dx*e,b.y+dy*e,r*e,r*e,0,rgba(s.ink,.07));
+  for(let p=0;p<5;p++){const a=b.a+p*1.2566,d=b.r*.62*e;dot(ctx,b.x+Math.cos(a)*d,b.y+Math.sin(a)*d,b.r*.62*e,b.r*.45*e,a,s.acc+'99')}
+  if(b.g>.5)for(let p=0;p<7;p++){const a=p*.9+b.a;dot(ctx,b.x+Math.cos(a)*b.r*.33,b.y+Math.sin(a)*b.r*.33,1.6,1.6,0,'#3a1c18')}}}
+
+function scene(){
+ const s=S[season];
+ ctx.fillStyle=s.paper;ctx.fillRect(0,0,W,H);
+ const sx=W*.2,sy=H*.17,sr=Math.min(W,H)*.052;
+ dot(ctx,sx,sy,sr*1.7,sr*1.7,0,s.sun+'14');dot(ctx,sx,sy,sr,sr,0,s.sun+(season==3?'66':'cc'));
+ ctx.globalAlpha=Math.min(1.4,$('tone').value/100);
+ ctx.drawImage(bg,0,0,W,H);
+ if($('tone').value>100){ctx.globalAlpha=($('tone').value-100)/45;ctx.drawImage(bg,0,0,W,H)}
+ ctx.globalAlpha=1;mist();
+ // 水面与倒影
+ const wg=ctx.createLinearGradient(0,WY,0,H);wg.addColorStop(0,'rgba(245,242,232,.35)');wg.addColorStop(1,rgba(s.ink,.2));ctx.fillStyle=wg;ctx.fillRect(0,WY,W,H-WY);
+ for(let y=0;y<H-WY;y+=3){const sy2=WY-y/.8-3;if(sy2<0)break;
+  ctx.globalAlpha=.48*(1-y/(H-WY))*$('tone').value/100;
+  ctx.drawImage(bg,0,sy2*D,W*D,3*D,Math.sin(y*.17-t*.04)*(1+y*.035),WY+y,W,3.4)}
+ ctx.globalAlpha=1;
+ ctx.strokeStyle='rgba(255,255,250,.6)';ctx.lineWidth=1;
+ for(let i=0;i<40;i++){const y=WY+4+Math.pow(i*.618%1,1.4)*(H-WY),x=(i*.381%1)*W+Math.sin(t*.012+i)*24,l=12+i*13%50;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+l,y);ctx.stroke()}
+ boat();if(season==1)lotus();
+ const sw=Math.sin(t*.014)*(.004+Math.abs($('wind').value)*.00008);
+ ctx.save();ctx.translate(W,H*.14);ctx.rotate(sw);ctx.translate(-W,-H*.14);ctx.drawImage(tree,0,0,W,H);ctx.restore();
+}
+
+function title(){const s=S[season],fs=Math.max(17,Math.min(30,W/36,H/24)),x=W<600?36:W*.075,y=H*.26;
+ ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='rgba(35,30,26,.88)';
+ ctx.font=`${fs*1.9}px "Ma Shan Zheng",KaiTi,serif`;ctx.fillText(s.name,x+fs*1.5,y);
+ ctx.font=`${fs*.82}px "Ma Shan Zheng",KaiTi,serif`;
+ s.poem.forEach((line,c)=>[...line].forEach((ch,i)=>ctx.fillText(ch,x+fs*(c?-.6:.5),y+fs*1.7+i*fs*.94+c*fs)));
+ const py=y+fs*9.7,q=fs*1.25;ctx.fillStyle='#a8352a';ctx.fillRect(x-fs*.6-q/2,py,q,q);
+ ctx.fillStyle='#f4ead6';ctx.font=`${q*.45}px "Ma Shan Zheng",KaiTi,serif`;
+ [['时',.27,.27],['四',.73,.27],['水',.27,.74],['山',.73,.74]].forEach(([ch,a,b])=>ctx.fillText(ch,x-fs*.6-q/2+q*a,py+q*b))}
+
+function frame(){
+ t++;ctx.setTransform(D,0,0,D,0,0);
+ scene();drawBlooms();
+ ripples=ripples.filter(r=>r.a>.008);
+ for(const r of ripples){r.r+=(r.max-r.r)*.025+.15;r.a*=.972;
+  if(r.ink)dot(ctx,r.x,r.y,r.r*.5,r.r*.17,0,rgba(S[season].ink,r.a*.3));
+  ctx.strokeStyle=rgba(S[season].ink,r.a);ctx.lineWidth=r.ink?2.2:1;ctx.beginPath();ctx.ellipse(r.x,r.y,r.r,r.r*.3,0,0,7);ctx.stroke()}
+ fallers();title();
+ ctx.fillStyle=ctx.createPattern(paper,'repeat');ctx.fillRect(0,0,W,H);
+ if(old){fade-=.014;if(fade<=0)old=null;else{ctx.globalAlpha=fade;ctx.drawImage(old,0,0,W,H);ctx.globalAlpha=1}}
+ requestAnimationFrame(frame);
+}
+
+cv.addEventListener('pointerdown',e=>{const x=e.clientX,y=e.clientY;
+ if(y>WY){for(let i=0;i<4;i++)setTimeout(()=>ripples.push({x,y,r:2,max:130-i*18,a:.65-i*.1,ink:i==0}),i*190)}
+ else{const ink=Array.from({length:22},()=>[rnd(-38,38),rnd(-34,34),rnd(4,20)]);blooms.push({x,y,r:rnd(14,27),a:rnd(7),g:0,ink});if(blooms.length>30)blooms.shift()}});
+$('seasons').onclick=e=>{const b=e.target.closest('button');if(!b||+b.dataset.s==season)return;
+ old=document.createElement('canvas');old.width=cv.width;old.height=cv.height;old.getContext('2d').drawImage(cv,0,0);fade=1;
+ season=+b.dataset.s;parts=[];blooms=[];ripples=[];t=0;build();
+ [...$('seasons').children].forEach(n=>n.setAttribute('aria-pressed',n==b))};
+$('clear').onclick=()=>{blooms=[];ripples=[]};
+$('save').onclick=()=>{
+ // 裱褙：绫边 + 画心
+ const m=Math.round(Math.min(W,H)*.045*D),o=document.createElement('canvas');o.width=cv.width+m*2;o.height=cv.height+m*4;const g=o.getContext('2d');
+ g.fillStyle='#8a8468';g.fillRect(0,0,o.width,o.height);g.fillStyle=g.createPattern(paper,'repeat');g.fillRect(0,0,o.width,o.height);
+ g.drawImage(cv,m,m*2);g.strokeStyle='#d8c9a0';g.lineWidth=Math.max(2,m*.12);g.strokeRect(m,m*2,cv.width,cv.height);
+ const url=o.toDataURL('image/png'),name=`四时山水-${S[season].name}.png`;
+ $('img').src=url;$('dl').href=url;$('dl').download=name;$('view').style.display='flex';$('dl').click()};
+$('close').onclick=()=>$('view').style.display='none';
+addEventListener('resize',()=>{clearTimeout(window.rt);window.rt=setTimeout(resize,200)});
+resize();frame();
+</script>
+</body>
+</html>

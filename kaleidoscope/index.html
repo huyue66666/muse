@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>流光万花镜</title>
+<style>
+:root{color-scheme:light;--panel:rgba(255,255,255,.72);--ink:#1b1230;--line:rgba(30,10,60,.18)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--panel:rgba(18,10,34,.58);--ink:#f6f0ff;--line:rgba(255,255,255,.18)}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#07030f;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#dust{pointer-events:none;mix-blend-mode:screen}
+aside{position:fixed;right:16px;top:16px;width:272px;max-height:calc(100% - 32px);overflow:auto;padding:18px;border-radius:24px;background:var(--panel);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);font-size:13px}
+h1{font:600 24px/1.2 "Songti SC","STSong",serif;letter-spacing:.12em}
+p{opacity:.72;margin:6px 0 14px;line-height:1.6}
+.row{display:flex;gap:6px;margin-bottom:12px}
+button{flex:1;font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:99px;padding:7px 4px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--panel);font-weight:600}
+.sw{height:30px;border-width:2px}
+.sw[aria-pressed=true]{border-color:var(--ink);transform:scale(1.08)}
+label{display:grid;grid-template-columns:5em 1fr;align-items:center;margin:7px 0}
+input{width:100%;accent-color:#c45cff}
+button:focus-visible,input:focus-visible{outline:2px solid #c45cff;outline-offset:2px}
+#toggle{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));padding:9px 18px;background:var(--panel);color:var(--ink)}
+.hide{display:none}
+#shot{position:fixed;inset:0;background:#000d;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;z-index:5;padding:20px}
+#shot img{max-width:100%;max-height:78%}
+#shot a,#shot button{color:#fff;flex:none;padding:8px 20px}
+@media(max-width:640px){aside{left:10px;right:10px;width:auto;top:auto;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-height:48%}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="流体光影画面"></canvas>
+<canvas id="dust"></canvas>
+<aside id="ui">
+  <h1>流光万花镜</h1>
+  <p>按住拖动可牵引漩涡，轻点激起涟漪。空格暂停，S 保存，H 隐藏面板。</p>
+  <div class="row" id="modes"></div>
+  <div class="row" id="pals"></div>
+  <div id="sliders"></div>
+  <div class="row" style="margin:12px 0 0">
+    <button id="pause">暂停</button><button id="rand">随机灵感</button><button id="save">保存画面</button>
+  </div>
+</aside>
+<button id="toggle">收起面板</button>
+<div id="shot"><img alt="保存的画面"><div>若未自动下载，请长按或右键图片另存</div><a download="liuguang.png">下载 PNG</a><button>返回</button></div>
+<script>
+const $=s=>document.querySelector(s);
+const gc=$('#gl'),dc=$('#dust'),gl=gc.getContext('webgl'),dx=dc.getContext('2d');
+
+const FS=`
+precision highp float;
+uniform vec2 res;uniform float t,seg,warp,zoom,glow;uniform int mode;
+uniform vec3 c0,c1,c2,c3,ptr;uniform vec4 rip[8];
+mat2 rot(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
+vec3 pal(float x){
+ x=fract(x)*4.;float f=smoothstep(0.,1.,fract(x));
+ if(x<1.)return mix(c0,c1,f);if(x<2.)return mix(c1,c2,f);
+ if(x<3.)return mix(c2,c3,f);return mix(c3,c0,f);
+}
+float field(vec2 q){
+ float h=0.;
+ for(int i=0;i<7;i++){float k=float(i);
+  vec2 c=vec2(sin(t*(.21+k*.04)+k*2.4),cos(t*(.17+k*.05)+k*1.3))*vec2(1.,.75);
+  vec2 d=q-c;d+=.07*warp*sin(d.yx*6.+t);
+  h+=(.045+.012*k)/(dot(d,d)+.025);
+ }
+ vec2 m=q-ptr.xy*zoom;h+=ptr.z*.14/(dot(m,m)+.03);
+ return h;
+}
+vec3 back(vec2 q){
+ q+=.25*warp*vec2(sin(q.y*2.+t*.4),cos(q.x*2.-t*.3));
+ float v=q.x*.3+q.y*.22+.18*sin(q.x*3.-q.y*2.+t*.5);
+ return pal(v+t*.025)*(.3+.7*pow(.5+.5*sin(v*16.),2.));
+}
+void main(){
+ vec2 p=(gl_FragCoord.xy*2.-res)/min(res.x,res.y);
+ float hl=0.;
+ for(int i=0;i<8;i++){
+  float age=t-rip[i].z;
+  if(rip[i].w>0.&&age<3.){
+   vec2 d=p-rip[i].xy;float l=length(d),e=l-age*.9;
+   float w=sin(e*28.)*exp(-abs(e)*9.)*exp(-age*1.4);
+   p+=d/(l+.001)*w*.06;hl+=max(w,0.);
+  }
+ }
+ vec2 d=p-ptr.xy;float f=ptr.z*exp(-dot(d,d)*4.);
+ p=ptr.xy+rot(f*2.4)*d*(1.-f*.3);
+ vec3 col=vec3(0.);
+ if(mode==0){
+  float r=length(p),s=6.2831853/seg;
+  float a=abs(mod(atan(p.y,p.x)+t*.06,s)-s*.5);
+  vec2 q=vec2(cos(a),sin(a))*r*zoom*1.8;
+  q.x-=t*.12;
+  for(int i=1;i<5;i++){float k=float(i);
+   q+=warp*.55/k*vec2(sin(q.y*k*1.7+t*.5),cos(q.x*k*1.3-t*.4));}
+  float v=sin(q.x*2.6)+sin(q.y*3.4)+sin((q.x+q.y)*1.8+t*.3);
+  col=pal(v*.22+r*.3-t*.04);
+  col*=.12+.75*pow(.5+.5*sin(v*4.+r*5.-t),2.);
+  col+=pal(v*.22+.3)*min(glow*.03/(abs(sin(v*3.14))+.03),1.);
+  col+=pal(t*.05)*glow*.05/(r+.08);
+  col*=smoothstep(2.1,.35,r);
+ }else if(mode==1){
+  vec2 q=p*zoom;q=rot(-.22)*q;
+  col=pal(q.x*.12+t*.02)*.05;
+  for(int i=0;i<7;i++){float k=float(i);
+   float y=q.y+warp*(.38*sin(q.x*(1.1+k*.21)+t*(.35+k*.06)+k*1.7)
+     +.16*sin(q.x*2.8-t*.5+k*2.+q.y*2.))-(k-3.)*.2;
+   float sheen=pow(.5+.5*sin(y*70.+q.x*4.+t+k),4.);
+   float fold=.55+.45*sin(q.x*2.3+k*4.-t*.7);
+   col+=pal(k/7.+q.x*.1+t*.025)*fold*(.011*glow/(abs(y)+.014)+exp(-y*y*38.)*(.1+.35*sheen));
+  }
+  col=1.-exp(-col*1.5);
+ }else{
+  vec2 q=p*zoom;float e=.006;
+  float h=field(q);
+  vec2 g=vec2(field(q+vec2(e,0.))-h,field(q+vec2(0.,e))-h)/e;
+  float inside=smoothstep(.95,1.05,h);
+  float edge=exp(-abs(h-1.)*5.);
+  vec3 n=normalize(vec3(-g*.22/(1.+h*h*.35),1.));
+  vec2 off=n.xy*inside*.55;
+  vec3 ref=vec3(back(q+off*.85).r,back(q+off).g,back(q+off*1.18).b);
+  float spec=pow(max(dot(n,normalize(vec3(-.5,.6,.62))),0.),40.);
+  float spec2=pow(max(dot(n,normalize(vec3(.7,-.4,.55))),0.),18.);
+  col=mix(back(q)*.45,ref*1.15+.04,inside);
+  col+=pal(h*.3+t*.05)*edge*.55*glow;
+  col+=(spec*1.1+spec2*.3*pal(.5+t*.05))*inside;
+ }
+ col+=pal(t*.1)*hl*.9;
+ col+=pal(t*.08+.5)*f*.18*glow;
+ gl_FragColor=vec4(col,1.);
+}`;
+
+let U={};
+if(gl){
+ const pg=gl.createProgram();
+ [[gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'],[gl.FRAGMENT_SHADER,FS]].forEach(([type,src])=>{
+  const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));
+  gl.attachShader(pg,s);
+ });
+ gl.linkProgram(pg);gl.useProgram(pg);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ 'res t seg warp zoom glow mode c0 c1 c2 c3 ptr rip'.split(' ').forEach(n=>U[n]=gl.getUniformLocation(pg,n));
+}else $('p').textContent='当前浏览器不支持 WebGL，请换用新版 Chrome、Edge 或 Safari。';
+
+const PALS=[
+ ['极光','#00f5c4','#2b6bff','#a632ff','#06122e'],
+ ['霓虹珊瑚','#ff2e88','#ff9a3c','#ffe66d','#3a0ca3'],
+ ['孔雀石','#00c9a7','#c6ff4a','#00769e','#04231f'],
+ ['虹彩珠母','#ffc2e2','#8ee3ff','#c7b3ff','#fff1a8'],
+ ['熔金绛紫','#ffb000','#ff3d00','#8a0f5c','#14021f']];
+const S={mode:0,pal:0,seg:8,warp:1,speed:1,zoom:1,glow:1,count:500,paused:false};
+const rgb=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255);
+let cur=PALS[0].slice(1).map(rgb);
+
+function group(box,items,key,style){
+ items.forEach((n,i)=>{
+  const b=document.createElement('button');
+  if(style){b.className='sw';b.title=n[0];b.setAttribute('aria-label',n[0]);b.style.background=`linear-gradient(135deg,${n.slice(1).join()})`}
+  else b.textContent=n;
+  b.onclick=()=>{S[key]=i;sync()};
+  $(box).append(b);
+ });
+}
+group('#modes',['万花筒','极光丝绸','液态玻璃'],'mode');
+group('#pals',PALS,'pal',true);
+const SL=[['seg','对称瓣数',3,18,1],['warp','扭曲形态',0,2,.05],['speed','流动速度',0,3,.05],['zoom','纹理密度',.5,2.2,.05],['glow','光晕强度',0,2.5,.05],['count','粒子数量',0,1200,50]];
+SL.forEach(([k,n,a,b,s])=>{
+ const l=document.createElement('label');
+ l.innerHTML=`${n}<input type="range" id="${k}" min="${a}" max="${b}" step="${s}">`;
+ l.lastChild.oninput=e=>S[k]=+e.target.value;
+ $('#sliders').append(l);
+});
+function sync(){
+ [['#modes','mode'],['#pals','pal']].forEach(([q,k])=>[...$(q).children].forEach((b,i)=>b.setAttribute('aria-pressed',i===S[k])));
+ SL.forEach(([k])=>$('#'+k).value=S[k]);
+ $('#seg').disabled=S.mode!==0;
+ $('#pause').textContent=S.paused?'继续':'暂停';
+}
+
+let W,H,M,T=0,last=0,ri=0;
+const rip=new Float32Array(32),ptr={x:0,y:0,f:0,down:false};
+function resize(){
+ const d=Math.min(devicePixelRatio||1,1.5);
+ W=gc.width=dc.width=Math.round(innerWidth*d);H=gc.height=dc.height=Math.round(innerHeight*d);
+ M=Math.min(W,H)/2;
+}
+addEventListener('resize',resize);resize();
+
+const P=Array.from({length:1200},()=>spawn({}));
+function spawn(p){
+ const a=Math.random()*6.283,r=Math.sqrt(Math.random())*1.5;
+ p.x=Math.cos(a)*r;p.y=Math.sin(a)*r;p.vx=p.vy=0;p.life=2+Math.random()*5;return p;
+}
+function particles(dt){
+ dx.globalCompositeOperation='destination-out';
+ dx.fillStyle='rgba(0,0,0,.12)';dx.fillRect(0,0,W,H);
+ dx.globalCompositeOperation='lighter';
+ const n=S.mode===0?Math.round(S.seg):1,cnt=S.mode===0?Math.ceil(S.count*.4):S.count;
+ const paths=[0,1,2,3].map(()=>new Path2D());
+ const rots=Array.from({length:n},(_,k)=>[Math.cos(k/n*6.283),Math.sin(k/n*6.283)]);
+ for(let i=0;i<cnt;i++){
+  const p=P[i],ox=p.x,oy=p.y;
+  const a=Math.sin(p.y*2.3+T*.4)*2+Math.cos(p.x*2.1-T*.3)*2;
+  p.vx+=Math.cos(a)*dt*.35*S.warp;p.vy+=Math.sin(a)*dt*.35*S.warp;
+  if(ptr.f>.01){
+   const ex=ptr.x-p.x,ey=ptr.y-p.y,q=ptr.f*dt*1.6/(ex*ex+ey*ey+.12);
+   p.vx+=(ex-ey*.8)*q;p.vy+=(ey+ex*.8)*q;
+  }
+  p.vx*=.96;p.vy*=.96;p.x+=p.vx*dt*S.speed;p.y+=p.vy*dt*S.speed;
+  if((p.life-=dt)<0||Math.abs(p.x)>2.5||Math.abs(p.y)>2.5){spawn(p);continue}
+  const path=paths[i%4];
+  for(const [c,s] of rots){
+   path.moveTo(W/2+(ox*c-oy*s)*M,H/2-(ox*s+oy*c)*M);
+   path.lineTo(W/2+(p.x*c-p.y*s)*M+.6,H/2-(p.x*s+p.y*c)*M);
+  }
+ }
+ dx.lineCap='round';dx.lineWidth=Math.max(1.2,M/360);
+ paths.forEach((path,i)=>{
+  const [r,g,b]=cur[i].map(v=>Math.round(120+v*135));
+  dx.strokeStyle=`rgba(${r},${g},${b},${Math.min(.75,.45*S.glow)})`;dx.stroke(path);
+ });
+}
+function render(){
+ if(!gl)return;
+ gl.viewport(0,0,W,H);
+ gl.uniform2f(U.res,W,H);gl.uniform1f(U.t,T);gl.uniform1i(U.mode,S.mode);
+ ['seg','warp','zoom','glow'].forEach(k=>gl.uniform1f(U[k],S[k]));
+ cur.forEach((c,i)=>gl.uniform3fv(U['c'+i],c));
+ gl.uniform3f(U.ptr,ptr.x,ptr.y,ptr.f);gl.uniform4fv(U.rip,rip);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function loop(now){
+ const real=Math.min((now-last)/1000||0,.05);last=now;
+ const goal=PALS[S.pal].slice(1).map(rgb);
+ cur=cur.map((c,i)=>c.map((v,j)=>v+(goal[i][j]-v)*.06));
+ if(!S.paused){
+  T+=real*S.speed;
+  ptr.f+=((ptr.down?1:0)-ptr.f)*Math.min(1,real*5);
+  particles(real);
+ }
+ render();requestAnimationFrame(loop);
+}
+
+function at(e){ptr.x=(e.clientX*2-innerWidth)/Math.min(innerWidth,innerHeight);ptr.y=(innerHeight-e.clientY*2)/Math.min(innerWidth,innerHeight)}
+function ripple(s){rip.set([ptr.x,ptr.y,T,s],ri++%8*4)}
+let lx=0,ly=0;
+gc.onpointerdown=e=>{gc.setPointerCapture(e.pointerId);at(e);ptr.down=true;ripple(1)};
+gc.onpointermove=e=>{at(e);if(Math.hypot(e.clientX-lx,e.clientY-ly)>90){lx=e.clientX;ly=e.clientY;ripple(ptr.down?.8:.45)}};
+gc.onpointerup=gc.onpointercancel=()=>ptr.down=false;
+
+function save(){
+ render();
+ const o=document.createElement('canvas');o.width=W;o.height=H;
+ const x=o.getContext('2d');x.drawImage(gc,0,0);x.globalCompositeOperation='screen';x.drawImage(dc,0,0);
+ const url=o.toDataURL('image/png'),a=$('#shot a');
+ $('#shot img').src=url;a.href=url;$('#shot').style.display='flex';a.click();
+}
+function pause(){S.paused=!S.paused;sync()}
+function panel(){const h=$('#ui').classList.toggle('hide');$('#toggle').textContent=h?'打开面板':'收起面板'}
+$('#pause').onclick=pause;$('#save').onclick=save;$('#toggle').onclick=panel;
+$('#shot button').onclick=()=>$('#shot').style.display='none';
+$('#rand').onclick=()=>{
+ const R=(a,b)=>a+Math.random()*(b-a);
+ Object.assign(S,{pal:R(0,5)|0,seg:R(5,15)|0,warp:R(.5,1.7),zoom:R(.7,1.6),glow:R(.7,1.6)});
+ sync();
+};
+addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey)return;
+ if(e.code==='Space'){e.preventDefault();document.activeElement.blur();pause()}
+ if(e.code==='KeyS')save();
+ if(e.code==='KeyH')panel();
+});
+if(matchMedia('(prefers-reduced-motion:reduce)').matches)S.speed=.3;
+if(innerWidth<640)panel();
+sync();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
